@@ -1,0 +1,36 @@
+services:
+  lampa-search:
+    image: python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+    restart: unless-stopped
+    user: "65534:65534"
+    working_dir: /app
+    command: ["python", "-B", "search.py"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    pids_limit: 64
+    volumes:
+      - ./search.py:/app/search.py:ro
+      - ./20.js:/app/20.js:ro
+    networks: [jackett]
+    ports: ["${SERVER_IP:?Set SERVER_IP in .env}:9118:9118"]
+    environment:
+      TV_IP: "${TV_IP:?Set TV_IP in .env}"
+      JACKETT_HOST: "${JACKETT_HOST:-jackett}"
+      JACKETT_PORT: "${JACKETT_PORT:-9117}"
+      JACKETT_PUBLIC_HOST: "${JACKETT_PUBLIC_HOST:-${SERVER_IP}:9117}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:9118/20.js',timeout=3).close()"]
+      interval: 30s
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: 2m
+        max-file: "2"
+
+networks:
+  jackett:
+    external: true
+    name: "${JACKETT_NETWORK:-jackett_default}"

@@ -1,5 +1,12 @@
 # TV plugins
 
+## Lampa → Jackett
+
+[Поиск по трекерам](lampa-search/) показывает раздачи по мере поступления
+ответов. Над фильтрами видны состояние каждого трекера и число найденных раздач.
+Для работы нужны расширение Lampa и небольшой сервис рядом с Jackett.
+[Установка и настройки](lampa-search/README.md).
+
 ## Lampa → qBittorrent
 
 [qbittorrent.js](qbittorrent.js) добавляет пункт **«В qBittorrent»** в меню

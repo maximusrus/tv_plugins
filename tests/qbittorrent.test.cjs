@@ -340,11 +340,31 @@ test('opening download chooser does not start a download', () => {
     assert.equal(app.requests.length,0);
 });
 
+test('Android encodes metadata sources for the server version and reuses them while polling', () => {
+    for (const version of ['v5.3.0', '5.3.1', 'v5.3.2', 'v5.3.10']) {
+        for (const link of ['http://indexer.test/dl/show%2F1?x=a+b&n=2', magnet + '&dn=A%20B&tr=udp%3A%2F%2Ftracker.test']) {
+            const app = setup({qbit_bypass:false,qbit_user:'admin'}, [
+                nativeReply(''), nativeReply(version), nativeReply({}), nativeReply(fileMetadata)
+            ]);
+            app.context.Lampa.Platform = {is:()=>true};
+            app.context.window.actions.prepareFiles({Link:link});
+            app.tick();
+            const requests = app.requests.filter(r=>r.url.endsWith('/fetchMetadata'));
+            assert.equal(requests.length,2);
+            const expected = version === 'v5.3.0' ? encodeURIComponent(link) : link;
+            for (const request of requests) assert.equal(new URLSearchParams(request.body).get('source'),expected,version);
+            assert.equal(app.dialogs.at(-1).title,'Выберите серии / файлы');
+            assert.equal(app.requests.some(r=>r.url.endsWith('/add')),false);
+        }
+    }
+});
+
 test('metadata waits without adding, then submits only explicitly selected file priorities', () => {
-    const app=setup({}, [{},fileMetadata,[],{success_count:1}]);
+    const app=setup({}, ['v5.3.2',{},fileMetadata,[],{success_count:1}]);
     app.context.window.actions.prepareFiles({Link:'http://indexer.test/file?key=a%2Fb&x=1',Title:'Season'});
-    assert.match(app.requests[0].url,/fetchMetadata$/);
-    assert.equal(decodeURIComponent(decodeURIComponent(app.requests[0].body.slice(7))),'http://indexer.test/file?key=a%2Fb&x=1');
+    assert.match(app.requests[0].url,/app\/version$/);
+    assert.match(app.requests[1].url,/fetchMetadata$/);
+    assert.equal(new URLSearchParams(app.requests[1].body).get('source'),'http://indexer.test/file?key=a%2Fb&x=1');
     assert.equal(app.requests.some(r=>r.url.endsWith('/add')),false);
     app.tick();
     const picker=app.dialogs.at(-1);
@@ -356,26 +376,26 @@ test('metadata waits without adding, then submits only explicitly selected file 
 });
 
 test('cancelled or unavailable metadata never submits a torrent or reopens a picker', () => {
-    const app=setup({}, []);
+    const app=setup({}, ['v5.3.2']);
     app.context.window.actions.prepareFiles({MagnetUri:magnet});
     app.dialogs.at(-1).onBack();
     const count=app.dialogs.length;
-    app.requests[0].success(fileMetadata);
+    app.requests[1].success(fileMetadata);
     assert.equal(app.dialogs.length,count);
-    assert.equal(app.requests.length,1);
-    const older=setup({}, [{error:{status:404}}]);
+    assert.equal(app.requests.length,2);
+    const older=setup({}, ['v5.2.0',{error:{status:404}}]);
     older.context.window.actions.prepareFiles({MagnetUri:magnet});
     assert.match(older.notices.at(-1),/5.3/);
-    assert.equal(older.requests.length,1);
+    assert.equal(older.requests.length,2);
 });
 
 test('no selected files and expired metadata cannot start the whole season', () => {
-    const app=setup({}, [fileMetadata]);
+    const app=setup({}, ['v5.3.2',fileMetadata]);
     app.context.window.actions.prepareFiles({MagnetUri:magnet});
     app.dialogs.at(-1).onSelect({download:true});
-    assert.equal(app.requests.length,1);
+    assert.equal(app.requests.length,2);
     assert.match(app.notices.at(-1),/хотя бы один/);
-    const expired=setup({}, [fileMetadata,[],{error:{status:400}}]);
+    const expired=setup({}, ['v5.3.2',fileMetadata,[],{error:{status:400}}]);
     expired.context.window.actions.prepareFiles({MagnetUri:magnet});
     const picker=expired.dialogs.at(-1);picker.items.find(i=>i.index===0).checked=true;picker.onSelect({download:true});
     assert.equal(expired.requests.filter(r=>r.url.endsWith('/add')).length,1);
@@ -383,7 +403,7 @@ test('no selected files and expired metadata cannot start the whole season', () 
 });
 
 test('existing torrent is not modified when selecting files', () => {
-    const app=setup({}, [fileMetadata,[{hash:fileMetadata.hash,name:'Already present',progress:0.2,state:'downloading'}]]);
+    const app=setup({}, ['v5.3.2',fileMetadata,[{hash:fileMetadata.hash,name:'Already present',progress:0.2,state:'downloading'}]]);
     app.context.window.actions.prepareFiles({MagnetUri:magnet});
     const picker=app.dialogs.at(-1);picker.items.find(i=>i.index===0).checked=true;picker.onSelect({download:true});
     assert.equal(app.requests.some(r=>r.url.endsWith('/add')||r.url.endsWith('/filePrio')),false);
@@ -453,13 +473,13 @@ test('native cookie is isolated by server and accepts legacy SID', () => {
 });
 
 test('metadata has a wall-clock deadline even when responses are slow; late reply cannot reopen picker', () => {
-    const app=setup({},[]);
+    const app=setup({},['v5.3.2']);
     app.context.window.actions.prepareFiles({MagnetUri:magnet});
     const entry=[...app.timers].find(([id])=>app.timerDelays.get(id)===60000);
     assert.ok(entry);entry[1]();
     assert.match(app.notices.at(-1),/60 секунд/);
     const count=app.dialogs.length;
-    app.requests[0].success(fileMetadata);
+    app.requests[1].success(fileMetadata);
     assert.equal(app.dialogs.length,count);
     assert.equal(app.requests.some(r=>r.url.endsWith('/add')),false);
 });
@@ -512,7 +532,7 @@ test('empty library path or unknown card keeps existing category/path behavior',
 });
 
 test('selected episodes retain the card type captured when the torrent menu opened', () => {
-    const app=setup({qbit_series_path:'/library/series',qbit_movie_path:'/library/movies'},[fileMetadata,[],{success_count:1}]);
+    const app=setup({qbit_series_path:'/library/series',qbit_movie_path:'/library/movies'},['v5.3.2',fileMetadata,[],{success_count:1}]);
     app.context.Lampa.Activity.active=()=>({movie:{media_type:'tv'}});
     const event=app.menu({MagnetUri:magnet});
     const activity={movie:{media_type:'movie'}};
@@ -561,7 +581,7 @@ test('movies download directly while series and unknown cards keep the chooser',
 test('episode display sorts newest first numerically without changing file priority indices', () => {
     const paths=['Season 1/S01E2.mkv','Season 1/S01E10.mkv','Season 1/S01E1.mkv','Season 2/S02E1.mkv'];
     const metadata={hash:fileMetadata.hash,info:{files:paths.map(path=>({path,length:100}))}};
-    const app=setup({},[metadata,[],{success_count:1}]);
+    const app=setup({},['v5.3.2',metadata,[],{success_count:1}]);
     app.context.window.actions.prepareFiles({MagnetUri:magnet});
     const picker=app.dialogs.at(-1);
     const displayed=picker.items.filter(item=>item.checkbox);
@@ -577,7 +597,7 @@ test('episode display sorts newest first numerically without changing file prior
 test('latest episode action selects the highest season and episode, ignoring subtitles', () => {
     const paths=['Show/S01E09.mkv','Show/S02E02.mkv','Show/S02E10.mkv','Show/S03E01.srt'];
     const metadata={hash:fileMetadata.hash,info:{files:paths.map(path=>({path,length:100}))}};
-    const app=setup({},[metadata,[],{success_count:1}]);
+    const app=setup({},['v5.3.2',metadata,[],{success_count:1}]);
     app.context.window.actions.prepareFiles({MagnetUri:magnet});
     const picker=app.dialogs.at(-1);
     assert.equal(picker.items.find(x=>x.latest).title,'Выбрать последнюю серию · S02E10');
@@ -592,7 +612,7 @@ test('latest episode action selects the highest season and episode, ignoring sub
 
 test('no last episode action when filenames cannot be confidently identified', () => {
     const metadata={hash:fileMetadata.hash,info:{files:[{path:'Movie.mkv',length:100},{path:'S01E01E02.mkv',length:100}]}};
-    const app=setup({},[metadata]);
+    const app=setup({},['v5.3.2',metadata]);
     app.context.window.actions.prepareFiles({MagnetUri:magnet});
     assert.equal(app.dialogs.at(-1).items.some(x=>x.latest),false);
 });
@@ -623,7 +643,7 @@ test('Jellyfin unavailable and ambiguous matches do not pretend content is absen
 
 test('episode picker marks files that Jellyfin actually contains', () => {
     const itemId='a'.repeat(32), card={id:42,source:'tmdb',media_type:'tv'};
-    const app=setup({qbit_jelly_enabled:true,qbit_jelly_url:'http://jelly.test',qbit_jelly_token:'test-token'},[fileMetadata,{Items:[{Id:itemId,ProviderIds:{Tmdb:'42'}}],TotalRecordCount:1},{Items:[{ParentIndexNumber:1,IndexNumber:2}],TotalRecordCount:1}]);
+    const app=setup({qbit_jelly_enabled:true,qbit_jelly_url:'http://jelly.test',qbit_jelly_token:'test-token'},['v5.3.2',fileMetadata,{Items:[{Id:itemId,ProviderIds:{Tmdb:'42'}}],TotalRecordCount:1},{Items:[{ParentIndexNumber:1,IndexNumber:2}],TotalRecordCount:1}]);
     app.context.window.actions.prepareFiles({MagnetUri:magnet,qbitCard:card,qbitMediaType:'series'});
     const picker=app.dialogs.at(-1);
     assert.match(picker.items.find(x=>x.index===1).title,/Есть в Jellyfin/);
@@ -671,7 +691,7 @@ test('Jellyfin rejects malformed tokens before issuing a request', () => {
 
 test('Jellyfin is disabled by default even with stored credentials', () => {
     const storage={qbit_jelly_url:'http://jelly.test',qbit_jelly_token:'test-token'};
-    const app=setup(storage,[fileMetadata]);
+    const app=setup(storage,['v5.3.2',fileMetadata]);
     const card={id:42,source:'tmdb',media_type:'tv'};
     let text='';const label={remove(){},text(value){text=value;}};
     const target={length:1,find(){return label;},append(){}};
@@ -679,10 +699,10 @@ test('Jellyfin is disabled by default even with stored credentials', () => {
     assert.doesNotMatch(text,/Jellyfin/);
     app.context.window.actions.prepareFiles({MagnetUri:magnet,qbitCard:card,qbitMediaType:'series'});
     assert.equal(app.dialogs.at(-1).title,'Выберите серии / файлы');
-    assert.equal(app.requests.length,1);
+    assert.equal(app.requests.length,2);
     assert.ok(app.requests.every(r=>!r.url.startsWith('http://jelly.test')));
     let error;app.context.window.actions.lookupJellyfin(card,'series',err=>error=err);
     assert.equal(error.disabled,true);
-    assert.equal(app.requests.length,1);
+    assert.equal(app.requests.length,2);
     assert.equal(app.params.find(p=>p.param.name==='qbit_jelly_enabled').param.default,false);
 });

@@ -547,10 +547,9 @@
             onSelect: cancel,
             onBack: cancel
         });
-        function poll() {
+        function poll(source) {
             if (!current()) return;
-            // fetchMetadata decodes source once more after form decoding.
-            request(settings, '/api/v2/torrents/fetchMetadata', 'source=' + encodeURIComponent(encodeURIComponent(link)),
+            request(settings, '/api/v2/torrents/fetchMetadata', 'source=' + encodeURIComponent(source),
                 'application/x-www-form-urlencoded', function (error, response) {
                 if (!current()) return;
                 if (error) return fail(Number(error.status) === 404
@@ -580,11 +579,14 @@
                     return openPicker(null);
                 }
                 if (++attempts >= 30) return fail('Список файлов пока недоступен. Загрузка не запущена; попробуйте позже.');
-                timer = setTimeout(poll, 2000);
+                timer = setTimeout(function () { poll(source); }, 2000);
             });
         }
         deadline = setTimeout(function () { fail('Не удалось получить список файлов за 60 секунд. Загрузка не запущена.'); }, 60000);
-        connect(settings, poll, function () { fail('Не удалось подключиться к qBittorrent. Загрузка не запущена.'); });
+        connect(settings, function (version) {
+            // Only 5.3.0 decodes source again after form decoding.
+            poll(/^v?5\.3\.0(?:\D|$)/.test(version) ? encodeURIComponent(link) : link);
+        }, function () { fail('Не удалось подключиться к qBittorrent. Загрузка не запущена.'); }, true);
     }
 
     function episodeNumber(path) {
@@ -650,7 +652,7 @@
         return true;
     }
 
-    function connect(settings, callback, onError) {
+    function connect(settings, callback, onError, requireVersion) {
         onError = onError || reportError;
         function verifySession() {
             request(settings, '/api/v2/app/version', null, null, function (error, version) {
@@ -661,7 +663,7 @@
                 callback(String(version).trim());
             });
         }
-        if (settings.bypass) return callback();
+        if (settings.bypass) return requireVersion ? verifySession() : callback();
         request(settings, '/api/v2/auth/login', 'username=' + encodeURIComponent(settings.user)
             + '&password=' + encodeURIComponent(settings.pass), 'application/x-www-form-urlencoded', function (error, response) {
             if (error) return onError(error);
@@ -683,16 +685,7 @@
             busy = false;
             notify('Подключено к qBittorrent ' + version);
         }
-        if (settings.bypass) {
-            request(settings, '/api/v2/app/version', null, null, function (error, version) {
-                if (error) return reportError(error);
-                if (!/^v?\d+\.\d+/.test(String(version).trim())) {
-                    busy = false;
-                    return notify('Адрес не вернул версию qBittorrent. Проверьте Web UI.');
-                }
-                done(String(version).trim());
-            });
-        } else connect(settings, done);
+        connect(settings, done, reportError, true);
     }
 
     function openDownloads() {
